@@ -110,6 +110,7 @@ def test_system() -> None:
                                   str(n_connections)],
                                  "ready")
         pids.append(relay.pid)
+        print("TCP server started")
 
         # Spawn ReConnect
         reconnect = spawn_subprocess("reconnect.py",
@@ -117,35 +118,47 @@ def test_system() -> None:
                                       "20",
                                       temp_file])
         pids.append(reconnect.pid)
+        print("ReConnect started")
 
-        # ReConnect will not enter monitor mode until dummy_server.py closes.
+        # ReConnect will not enter relay mode until dummy_server.py closes.
         # Block execution until dummy_server.py's PID is no longer active.
+        print("ReConnect monitoring port")
         while relay.poll() is None:
             sleep(0.1)
+
+        print("TCP server stopped responding")
+        print("ReConnect is taking over relay port")
 
         # Spawn Receivers
         rx_1 = spawn_subprocess("tests/dummy_server.py",
                                 [str(address_book.RX_1),
                                  str(n_connections)],
                                 "ready")
+        print("Receiver 1 started")
+
         pids.append(rx_1.pid)
         rx_2 = spawn_subprocess("tests/dummy_server.py",
                                 [str(address_book.RX_2),
                                  str(n_connections)],
                                 "ready")
         pids.append(rx_2.pid)
+        print("Receiver 2 started")
 
         # Send messages to receivers via ReConnect
         destinations = [address_book.RX_1, address_book.RX_2]
         for i in range(n_connections):
             for destination in destinations:
                 message = create_message(destination, str(i))
+                print(f"Sending message {str(message)} to receiver port "
+                      f"{destination}")
                 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
                     s.connect(('localhost', address_book.RELAY_PORT))
                     s.sendall(message)
+                    sleep(0.1)
 
         # Send handover request to ReConnect
         request = {"handover_key": address_book.RECONNECT_HANDOVER_KEY}
+        print(f"Sending handover request message {request}")
         rc = ReConnect(address_book.RELAY_PORT)
         packet = rc._serialize(request)
 
@@ -154,12 +167,15 @@ def test_system() -> None:
             client.sendall(packet)
 
         # Block until ReConnect lets go of the port
+        print("Waiting for ReConnect to let go of relay port")
         rc.monitor(limit=10)
+        print("ReConnect has let go of relay port")
 
         # Wait for ReConnect to finish writing counters file
         while reconnect.poll() is None:
             sleep(0.01)
 
+        print("Reading counter file")
         # Read counters file and confirm expected entries
         with open(temp_file, 'r') as file:
             counters = json.load(file)
@@ -171,6 +187,8 @@ def test_system() -> None:
                 "rx_handover_count": 1
             }
 
+            print("--- Counters from file ---")
+            print(f"{counters}")
             assert counters == expected_counters
 
     # Clean up temp file and kill any processes that are still running
